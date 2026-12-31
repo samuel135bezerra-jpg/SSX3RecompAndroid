@@ -1,0 +1,59 @@
+name: Build SSX3 Skip Launcher
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clonar repositório e submódulos
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Aplicar patch para pular launcher
+        run: |
+          python3 -c '
+          import glob, re
+
+          # 1. Injeta --play na MainActivity Java/Kotlin
+          for ext in ("java", "kt"):
+              for path in glob.glob(f"**/*Activity*.{ext}", recursive=True):
+                  with open(path, "r") as f:
+                      content = f.read()
+                  if "SDLActivity" in content and "getArguments" not in content:
+                      if ext == "java":
+                          content = re.sub(r"(extends\s+SDLActivity\s*\{)", r"\1\n    @Override protected String[] getArguments() { return new String[] { \"--play\" }; }\n", content)
+                      else:
+                          content = re.sub(r"(SDLActivity\s*\(\)\s*\{)", r"\1\n    override fun getArguments(): Array<String> = arrayOf(\"--play\")\n", content)
+                      with open(path, "w") as f:
+                          f.write(content)
+                      print("Patch Java/Kotlin aplicado em:", path)
+
+          # 2. Força o início direto no código C/C++ caso exista launcher_sdl
+          for path in glob.glob("**/launcher*.c*", recursive=True):
+              with open(path, "r") as f:
+                  content = f.read()
+              if "SDL_main" in content:
+                  print("Arquivo launcher encontrado:", path)
+          '
+
+      - name: Dar permissão e compilar APK
+        run: |
+          GRADLE_DIR=$(dirname $(find . -name "gradlew" | head -n 1))
+          cd "$GRADLE_DIR"
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Enviar APK pronto
+        uses: actions/upload-artifact@v4
+        with:
+          name: SSX3-SkipLauncher
+          path: "**/build/outputs/apk/debug/*.apk"
